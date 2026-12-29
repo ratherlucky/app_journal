@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<!-- Settings for the browser; not visible on the page -->
+<meta charset="utf-8"> <!-- allow accents and symbols -->
+<meta name="viewport" content="width=device-width, initial-scale=1"> <!-- fit the phone's width -->
+<title>Journal</title> <!-- name on the browser tab -->
+<meta name="apple-mobile-web-app-capable" content="yes"> <!-- open full screen, like an app -->
+<style>
+/* Appearance */
+body { font-family: system-ui, sans-serif; margin: 20px; background: white; color: black; color-scheme: light; } /* device's own font; space around the page */
+h1 { font-size: 30px; margin: 12px 0; } /* titles */
+button { font: inherit; color: #1f6f5c; background: none; border: none; padding: 0; } /* plain green buttons */
+[hidden] { display: none !important; } /* a hidden view takes no space */
+
+#message { position: fixed; left: 20px; right: 20px; bottom: 32px; margin: 0; padding: 16px; border-radius: 12px; background: #333; color: white; font-size: 20px; } /* short notice at the bottom */
+
+/* List view */
+.row { display: block; width: 100%; padding: 14px 0; border-bottom: 1px solid #ddd; text-align: left; color: black; font-size: 24px; }
+.preview { color: gray; font-size: 20px; min-height: 24px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } /* one line, cut with ... */
+#list { padding-bottom: 90px; } /* room so the + button never covers the last note */
+#new { position: fixed; right: 24px; bottom: 32px; width: 60px; height: 60px; border-radius: 50%; background: #1f6f5c; color: white; font-size: 34px; }
+
+/* Note view */
+#noteView { display: flex; flex-direction: column; height: calc(100dvh - 40px); } /* fill the screen */
+#title { width: 100%; font: inherit; font-size: min(30px, 7.4vw); font-weight: bold; border: none; outline: none; padding: 0; margin: 12px 0; } /* editable title; shrinks a little on narrow phones */
+#back { align-self: flex-start; font-size: 24px; }
+textarea { flex: 1; width: 100%; font: inherit; font-size: 28px; border: none; outline: none; padding: 0; resize: none; box-sizing: border-box; } /* typing area takes the remaining height */
+</style>
+</head>
+<body>
+
+<!-- View 1: list of notes -->
+<div id="listView">
+<h1>Journal</h1>
+<div id="list"></div> <!-- empty; the script puts one row per note here -->
+<button id="new" aria-label="New note">+</button>
+</div>
+
+<!-- View 2: one note; hidden at the start -->
+<div id="noteView" hidden>
+<button id="back">‹ Back</button>
+<input id="title" autocomplete="off" autocorrect="off" spellcheck="false"> <!-- date title; tap to change the date -->
+<textarea id="box" placeholder="Write here"></textarea>
+</div>
+
+<p id="message" role="alert" hidden></p> <!-- short notice, e.g. a date that can't be used -->
+
+<script>
+// Short names for the parts of the page
+const listView = document.getElementById("listView");
+const noteView = document.getElementById("noteView");
+const list = document.getElementById("list");
+const title = document.getElementById("title");
+const box = document.getElementById("box");
+const message = document.getElementById("message");
+
+const days = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]; // counted from 0
+let openDate = ""; // date of the note now open
+
+// A date as text, e.g. "2026-12-28"
+function asText(d) {
+  const month = String(d.getMonth() + 1).padStart(2, "0"); // months count from 0, so add 1
+  const day = String(d.getDate()).padStart(2, "0");
+  return d.getFullYear() + "-" + month + "-" + day;
+}
+
+// Today's date as text
+function today() {
+  return asText(new Date());
+}
+
+// "2026-12-28" becomes "2026-12-28 Monday"
+function addWeekday(date) {
+  const noon = new Date(date + "T12:00"); // that day at noon, local time
+  return date + " " + days[noon.getDay()];
+}
+
+// Show view 1: one row per saved note, newest first
+function showList() {
+  list.textContent = ""; // clear the old rows
+  const dates = Object.keys(localStorage).filter(key => /^\d{4}-\d{2}-\d{2}$/.test(key)); // keep only keys that look like dates
+  dates.sort().reverse(); // year-month-day sorts correctly as text
+  for (const date of dates) {
+    const row = document.createElement("button");
+    row.className = "row";
+    row.textContent = addWeekday(date);
+    const preview = document.createElement("div");
+    preview.className = "preview";
+    preview.textContent = localStorage.getItem(date).trim().split("\n")[0]; // first line of the note
+    row.append(preview);
+    row.addEventListener("click", () => openNote(date)); // tap a row: open that note
+    list.append(row);
+  }
+  noteView.hidden = true;
+  listView.hidden = false;
+}
+
+// Show view 2: the note for one date
+function openNote(date) {
+  openDate = date;
+  title.value = addWeekday(date);
+  box.value = localStorage.getItem(date) || ""; // empty if nothing saved yet
+  listView.hidden = true;
+  noteView.hidden = false;
+  box.focus(); // ready to type
+}
+
+// Save at every change; a note with no text isn't kept
+function save() {
+  if (box.value.trim() === "") localStorage.removeItem(openDate);
+  else localStorage.setItem(openDate, box.value);
+}
+
+// Show a short notice for 4 seconds
+function showMessage(text) {
+  message.textContent = text;
+  message.hidden = false;
+  setTimeout(() => { message.hidden = true; }, 4000); // time in thousandths of a second
+}
+
+// Move the open note to the date typed in the title
+function changeDate() {
+  const date = title.value.trim().slice(0, 10); // first 10 characters; the weekday is worked out, not read
+  let problem = "";
+  if (date === openDate) problem = ""; // same date: nothing to move
+  else if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || asText(new Date(date + "T12:00")) !== date) problem = "Please type a real date, like 2026-12-27"; // also catches February 30
+  else if (date > today()) problem = "That day is in the future";
+  else if (localStorage.getItem(date) !== null) problem = "That day already has a note";
+  else {
+    const oldDate = openDate;
+    openDate = date;
+    save(); // store the note under the new date first
+    localStorage.removeItem(oldDate); // then take it off the old one
+  }
+  title.value = addWeekday(openDate); // correct weekday, or the old title if there was a problem
+  if (problem) showMessage(problem);
+}
+
+// What each action does
+document.getElementById("new").addEventListener("click", () => openNote(today())); // + opens today's note
+document.getElementById("back").addEventListener("click", () => { changeDate(); showList(); });
+title.addEventListener("change", changeDate); // runs when you finish editing the title
+box.addEventListener("input", save);
+
+// Keep a copy of the app on the phone, so it opens without internet
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("offline.js");
+if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); // ask the phone not to clear the notes
+
+// The app starts on the list; say so if this browser refuses to store notes
+try { showList(); }
+catch (error) { showMessage("Notes can't be saved in this browser"); }
+</script>
+</body>
+</html>
